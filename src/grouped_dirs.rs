@@ -6,7 +6,6 @@ use inquire::Confirm;
 use crate::{
     aws,
     cmd_runner::{CmdRunner, PlanOutcome},
-    config::Config,
     dir::{self, current_dir_is_simpleinfra},
 };
 
@@ -34,7 +33,6 @@ pub enum LoginPolicy {
     /// Log out of AWS SSO, then log in again.
     Fresh,
     /// Reuse valid cached SSO credentials, logging in only when they're invalid.
-    /// The legacy account always gets new credentials.
     Reuse,
 }
 
@@ -59,76 +57,60 @@ impl GroupedDirs {
         Self { directories }
     }
 
-    pub fn plan_all(
-        &self,
-        config: &Config,
-        login_policy: LoginPolicy,
-    ) -> Vec<(Utf8PathBuf, PlanOutcome)> {
+    pub fn plan_all(&self, login_policy: LoginPolicy) -> Vec<(Utf8PathBuf, PlanOutcome)> {
         let mut output = Vec::new();
-        self.for_each_authenticated_directory(
-            config,
-            login_policy,
-            |cmd_runner, tool, directory| {
-                let outcome = match tool {
-                    Tool::Terraform => cmd_runner.terraform_plan(directory),
-                    Tool::Terragrunt => cmd_runner.terragrunt_plan(directory),
-                };
-                output.push((directory.to_path_buf(), outcome));
-                ControlFlow::Continue(())
-            },
-        );
+        self.for_each_authenticated_directory(login_policy, |cmd_runner, tool, directory| {
+            let outcome = match tool {
+                Tool::Terraform => cmd_runner.terraform_plan(directory),
+                Tool::Terragrunt => cmd_runner.terragrunt_plan(directory),
+            };
+            output.push((directory.to_path_buf(), outcome));
+            ControlFlow::Continue(())
+        });
         output
     }
 
-    pub fn upgrade_all(&self, config: &Config) -> Vec<(Utf8PathBuf, PlanOutcome)> {
+    pub fn upgrade_all(&self) -> Vec<(Utf8PathBuf, PlanOutcome)> {
         let mut output = Vec::new();
-        self.for_each_authenticated_directory(
-            config,
-            LoginPolicy::Fresh,
-            |cmd_runner, tool, directory| {
-                let outcome = match tool {
-                    Tool::Terraform => {
-                        cmd_runner.terraform_init_upgrade(directory);
-                        cmd_runner.terraform_plan(directory)
-                    }
-                    Tool::Terragrunt => {
-                        cmd_runner.terragrunt_init_upgrade(directory);
-                        cmd_runner.terragrunt_plan(directory)
-                    }
-                };
-                output.push((directory.to_path_buf(), outcome));
-                ControlFlow::Continue(())
-            },
-        );
+        self.for_each_authenticated_directory(LoginPolicy::Fresh, |cmd_runner, tool, directory| {
+            let outcome = match tool {
+                Tool::Terraform => {
+                    cmd_runner.terraform_init_upgrade(directory);
+                    cmd_runner.terraform_plan(directory)
+                }
+                Tool::Terragrunt => {
+                    cmd_runner.terragrunt_init_upgrade(directory);
+                    cmd_runner.terragrunt_plan(directory)
+                }
+            };
+            output.push((directory.to_path_buf(), outcome));
+            ControlFlow::Continue(())
+        });
         output
     }
 
     /// Returns the directories whose apply didn't succeed.
-    pub fn apply_all(&self, config: &Config) -> Vec<Utf8PathBuf> {
+    pub fn apply_all(&self) -> Vec<Utf8PathBuf> {
         let mut remaining_directories = self.directories.len();
         let mut failed_directories = Vec::new();
-        self.for_each_authenticated_directory(
-            config,
-            LoginPolicy::Reuse,
-            |cmd_runner, tool, directory| {
-                remaining_directories -= 1;
-                let result = match tool {
-                    Tool::Terraform => cmd_runner.terraform_apply(directory),
-                    Tool::Terragrunt => cmd_runner.terragrunt_apply(directory),
-                };
-                if let Err(error) = result {
-                    eprintln!("Error: {error:#}");
-                    failed_directories.push(directory.to_path_buf());
-                    if remaining_directories > 0
-                        && !confirm_continue_after_failed_apply(directory, remaining_directories)
-                    {
-                        println!("Skipping the remaining {remaining_directories} module(s).");
-                        return ControlFlow::Break(());
-                    }
+        self.for_each_authenticated_directory(LoginPolicy::Reuse, |cmd_runner, tool, directory| {
+            remaining_directories -= 1;
+            let result = match tool {
+                Tool::Terraform => cmd_runner.terraform_apply(directory),
+                Tool::Terragrunt => cmd_runner.terragrunt_apply(directory),
+            };
+            if let Err(error) = result {
+                eprintln!("Error: {error:#}");
+                failed_directories.push(directory.to_path_buf());
+                if remaining_directories > 0
+                    && !confirm_continue_after_failed_apply(directory, remaining_directories)
+                {
+                    println!("Skipping the remaining {remaining_directories} module(s).");
+                    return ControlFlow::Break(());
                 }
-                ControlFlow::Continue(())
-            },
-        );
+            }
+            ControlFlow::Continue(())
+        });
         failed_directories
     }
 
@@ -136,13 +118,12 @@ impl GroupedDirs {
     /// directories. Stops without logging into further accounts if `operation` breaks.
     fn for_each_authenticated_directory(
         &self,
-        config: &Config,
         login_policy: LoginPolicy,
         mut operation: impl FnMut(&CmdRunner, Tool, &Utf8Path) -> ControlFlow<()>,
     ) {
         for batch in self.execution_batches() {
             let account = batch.first().expect("empty execution batch").account();
-            let cmd_runner = authenticated_cmd_runner(account, config, login_policy);
+            let cmd_runner = authenticated_cmd_runner(account, login_policy);
             for directory in batch {
                 if operation(&cmd_runner, directory.tool(), directory.path()).is_break() {
                     return;
@@ -161,7 +142,7 @@ impl GroupedDirs {
                 .push(directory);
         }
 
-        // Preserve the historical behavior of handling legacy credentials first.
+        // Preserve the historical behavior of handling the legacy account first.
         let mut batches = Vec::with_capacity(by_account.len());
         if let Some(mut legacy) = by_account.remove("legacy") {
             legacy.sort_by_key(|directory| !directory.is_staging());
@@ -245,26 +226,17 @@ fn confirm_continue_after_failed_apply(directory: &Utf8Path, remaining_directori
     .unwrap_or_else(|e| panic!("failed to confirm whether to continue: {e:?}"))
 }
 
-fn authenticated_cmd_runner(
-    account: &str,
-    config: &Config,
-    login_policy: LoginPolicy,
-) -> CmdRunner {
-    let env_vars = match login_policy {
+/// Log into `account` and return a runner that uses its AWS profile.
+pub fn authenticated_cmd_runner(account: &str, login_policy: LoginPolicy) -> CmdRunner {
+    match login_policy {
         LoginPolicy::Fresh => {
             // Logout before login to avoid conflicts between multiple profiles.
             aws::sso_logout();
-            aws::login(account, config)
+            aws::sso_login(account);
         }
-        LoginPolicy::Reuse if account == "legacy" => {
-            aws::legacy_login(config.op_legacy_item_id.as_deref())
-        }
-        LoginPolicy::Reuse => {
-            aws::ensure_sso_login(account);
-            BTreeMap::default()
-        }
-    };
-    CmdRunner::new(env_vars)
+        LoginPolicy::Reuse => aws::ensure_sso_login(account),
+    }
+    CmdRunner::new(aws::sso_profile(account))
 }
 
 #[cfg(test)]

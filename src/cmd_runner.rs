@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 
 use anyhow::{bail, ensure, Context as _};
 use camino::Utf8Path;
-use secrecy::SecretString;
 
 use crate::{
+    aws,
     cmd::{Cmd, CmdOutput},
     git,
 };
@@ -27,12 +27,25 @@ pub enum PlanOutcome {
 }
 
 pub struct CmdRunner {
-    env_vars: BTreeMap<String, SecretString>,
+    env_vars: BTreeMap<String, Option<String>>,
 }
 
 impl CmdRunner {
-    pub fn new(env_vars: BTreeMap<String, SecretString>) -> Self {
+    /// Run commands with `aws_profile` in `AWS_PROFILE` and without static
+    /// credentials, which would take precedence over it. Terragrunt units
+    /// configure their profile explicitly, but the `terraform/` modules of the
+    /// legacy account rely on the environment.
+    pub fn new(aws_profile: String) -> Self {
+        let mut env_vars = BTreeMap::from([("AWS_PROFILE".to_string(), Some(aws_profile))]);
+        env_vars.extend(aws::STATIC_CREDENTIALS_ENV_VARS.map(|key| (key.to_string(), None)));
         Self { env_vars }
+    }
+
+    /// A command that runs with the environment of this runner.
+    fn cmd<const N: usize>(&self, command: &str, args: [&str; N]) -> Cmd {
+        let mut cmd = Cmd::new(command, args);
+        cmd.with_env_vars(self.env_vars.clone());
+        cmd
     }
 
     pub fn terragrunt_plan(&self, state: &Utf8Path) -> PlanOutcome {
@@ -62,8 +75,8 @@ impl CmdRunner {
     ) -> anyhow::Result<()> {
         let cache_directory = directory.join(cache_directory_name);
         for retry_count in 0..=MAX_APPLY_RETRIES {
-            let output = Cmd::new(command, ["apply"])
-                .with_env_vars(self.env_vars.clone())
+            let output = self
+                .cmd(command, ["apply"])
                 .with_current_dir(directory)
                 .run_interactive_with_output();
             if output.status().success() {
@@ -121,8 +134,7 @@ impl CmdRunner {
     /// With `-input=false`, it does so only when no state of the cached backend has to
     /// be copied (e.g. only the locking changed), and fails otherwise.
     fn init_migrate_state(&self, directory: &Utf8Path, command: &str) -> CmdOutput {
-        Cmd::new(command, ["init", "-input=false", "-migrate-state"])
-            .with_env_vars(self.env_vars.clone())
+        self.cmd(command, ["init", "-input=false", "-migrate-state"])
             .with_current_dir(directory)
             .run()
     }
@@ -134,8 +146,8 @@ impl CmdRunner {
         // 0 - Succeeded, diff is empty (no changes)
         // 1 - Errored
         // 2 - Succeeded, there is a diff
-        let output = Cmd::new(command, ["plan", "-detailed-exitcode", "-input=false"])
-            .with_env_vars(self.env_vars.clone())
+        let output = self
+            .cmd(command, ["plan", "-detailed-exitcode", "-input=false"])
             .with_current_dir(directory)
             .run();
         let is_diff_empty = output.status().code().unwrap() == 0;
@@ -169,8 +181,7 @@ impl CmdRunner {
     }
 
     fn init_upgrade(&self, directory: &Utf8Path, command: &str) {
-        Cmd::new(command, ["init", "--upgrade", "-input=false"])
-            .with_env_vars(self.env_vars.clone())
+        self.cmd(command, ["init", "--upgrade", "-input=false"])
             .with_current_dir(directory)
             .run();
     }
@@ -243,6 +254,7 @@ fn remove_unset_cached_backend_settings(cache_directory: &Utf8Path) -> anyhow::R
 
 #[cfg(all(test, unix))]
 mod tests {
+    use std::ffi::OsStr;
     use std::os::unix::fs::PermissionsExt as _;
     use std::process::Command;
 
@@ -311,7 +323,7 @@ esac
         fs_err::set_permissions(&executable, permissions).unwrap();
         commit_test_repository(temp.path());
 
-        CmdRunner::new(BTreeMap::new())
+        CmdRunner::new("test".to_string())
             .apply(temp.path(), executable.as_str(), ".terraform")
             .unwrap();
 
@@ -352,7 +364,7 @@ esac
         fs_err::set_permissions(&executable, permissions).unwrap();
         commit_test_repository(temp.path());
 
-        CmdRunner::new(BTreeMap::new())
+        CmdRunner::new("test".to_string())
             .apply(temp.path(), executable.as_str(), ".terragrunt-cache")
             .unwrap();
 
@@ -406,7 +418,7 @@ esac
         fs_err::set_permissions(&executable, permissions).unwrap();
         commit_test_repository(temp.path());
 
-        CmdRunner::new(BTreeMap::new())
+        CmdRunner::new("test".to_string())
             .apply(temp.path(), executable.as_str(), ".terraform")
             .unwrap();
 
@@ -476,7 +488,7 @@ esac
         fs_err::set_permissions(&executable, permissions).unwrap();
         commit_test_repository(temp.path());
 
-        let error = CmdRunner::new(BTreeMap::new())
+        let error = CmdRunner::new("test".to_string())
             .apply(temp.path(), executable.as_str(), ".terraform")
             .expect_err("apply should stop when the state would move");
 
@@ -563,7 +575,7 @@ esac
         fs_err::set_permissions(&executable, permissions).unwrap();
         commit_test_repository(temp.path());
 
-        CmdRunner::new(BTreeMap::new())
+        CmdRunner::new("test".to_string())
             .apply(temp.path(), executable.as_str(), ".terraform")
             .unwrap();
 
@@ -598,7 +610,7 @@ esac
         fs_err::set_permissions(&executable, permissions).unwrap();
         commit_test_repository(temp.path());
 
-        CmdRunner::new(BTreeMap::new())
+        CmdRunner::new("test".to_string())
             .apply(temp.path(), executable.as_str(), ".terragrunt-cache")
             .unwrap();
 
@@ -629,7 +641,7 @@ esac
         fs_err::set_permissions(&executable, permissions).unwrap();
         commit_test_repository(temp.path());
 
-        let error = CmdRunner::new(BTreeMap::new())
+        let error = CmdRunner::new("test".to_string())
             .apply(temp.path(), executable.as_str(), ".terraform")
             .expect_err("apply should stop when the cached setting is set");
 
@@ -676,7 +688,7 @@ esac
         fs_err::set_permissions(&executable, permissions).unwrap();
         commit_test_repository(temp.path());
 
-        let error = CmdRunner::new(BTreeMap::new())
+        let error = CmdRunner::new("test".to_string())
             .apply(temp.path(), executable.as_str(), ".terragrunt-cache")
             .expect_err("apply should fail when a cached backend configuration is invalid");
 
@@ -732,7 +744,7 @@ esac
         fs_err::set_permissions(&executable, permissions).unwrap();
         commit_test_repository(temp.path());
 
-        CmdRunner::new(BTreeMap::new())
+        CmdRunner::new("test".to_string())
             .apply(temp.path(), executable.as_str(), ".terraform")
             .unwrap();
 
@@ -768,7 +780,7 @@ esac
         fs_err::set_permissions(&executable, permissions).unwrap();
         commit_test_repository(temp.path());
 
-        let error = CmdRunner::new(BTreeMap::new())
+        let error = CmdRunner::new("test".to_string())
             .apply(temp.path(), executable.as_str(), ".terraform")
             .expect_err("apply should stop after two retries");
 
@@ -806,7 +818,7 @@ esac
         fs_err::set_permissions(&executable, permissions).unwrap();
         commit_test_repository(temp.path());
 
-        let error = CmdRunner::new(BTreeMap::new())
+        let error = CmdRunner::new("test".to_string())
             .apply(temp.path(), executable.as_str(), ".terraform")
             .expect_err("apply should abort when init changes the repository");
 
@@ -844,7 +856,7 @@ exit 1
         // write handle, see rust-lang/rust#114554.
         commit_test_repository(temp.path());
 
-        let error = CmdRunner::new(BTreeMap::new())
+        let error = CmdRunner::new("test".to_string())
             .apply(temp.path(), executable.as_str(), ".terraform")
             .expect_err("apply should fail when the user declines");
 
@@ -856,6 +868,59 @@ exit 1
         assert_eq!(
             fs_err::read_to_string(temp.path().join("calls")).unwrap(),
             "apply\n"
+        );
+    }
+
+    #[test]
+    fn commands_use_the_aws_profile() {
+        let temp = Utf8TempDir::new().unwrap();
+
+        // The `terraform/` modules don't configure an AWS profile, so Terraform
+        // only reaches the right account through `AWS_PROFILE`.
+        let executable = temp.path().join("fake-terraform");
+        fs_err::write(
+            &executable,
+            r#"#!/bin/sh
+printf '%s' "$AWS_PROFILE" > profile
+"#,
+        )
+        .unwrap();
+        let mut permissions = fs_err::metadata(&executable).unwrap().permissions();
+        permissions.set_mode(0o755);
+        fs_err::set_permissions(&executable, permissions).unwrap();
+        // Avoids "Text file busy", see `apply_does_not_retry_when_the_user_declines`.
+        commit_test_repository(temp.path());
+
+        let outcome = CmdRunner::new("legacy".to_string()).plan(temp.path(), executable.as_str());
+
+        assert_eq!(outcome, PlanOutcome::NoChanges);
+        assert_eq!(
+            fs_err::read_to_string(temp.path().join("profile")).unwrap(),
+            "legacy"
+        );
+    }
+
+    #[test]
+    fn commands_do_not_inherit_static_credentials() {
+        // The shell may still hold static credentials from the legacy account's
+        // old login, and they would take precedence over `AWS_PROFILE`. Setting
+        // them in this process would leak into the tests running in parallel,
+        // so inspect the environment of the command instead of running it.
+        let command = CmdRunner::new("legacy".to_string())
+            .cmd("terraform", ["plan"])
+            .std_command();
+        let env_changes: BTreeMap<&OsStr, Option<&OsStr>> = command.get_envs().collect();
+
+        // `get_envs` reports the variables removed from the inherited
+        // environment without a value.
+        assert_eq!(
+            env_changes,
+            BTreeMap::from([
+                (OsStr::new("AWS_ACCESS_KEY_ID"), None),
+                (OsStr::new("AWS_PROFILE"), Some(OsStr::new("legacy"))),
+                (OsStr::new("AWS_SECRET_ACCESS_KEY"), None),
+                (OsStr::new("AWS_SESSION_TOKEN"), None),
+            ])
         );
     }
 }

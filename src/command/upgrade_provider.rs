@@ -6,16 +6,13 @@ use semver::Version;
 use std::fmt;
 
 use crate::{
-    config::Config,
     dir::{self, current_dir_is_simpleinfra},
-    envirnoment::assert_aws_env_is_not_set,
     grouped_dirs, pretty_format,
     provider::{self, get_all_lockfiles, get_all_providers},
 };
 
-pub async fn upgrade_provider(config: &Config) {
+pub async fn upgrade_provider() {
     assert!(current_dir_is_simpleinfra());
-    assert_aws_env_is_not_set();
     let lockfiles = get_all_lockfiles();
     let providers = get_all_providers(&lockfiles);
     let outdated_providers = provider::outdated_providers(providers).await.unwrap();
@@ -23,10 +20,10 @@ pub async fn upgrade_provider(config: &Config) {
     let providers_list = outdated_providers.providers.keys().cloned().collect();
     let selected_providers = select_providers(providers_list);
 
-    update_lockfiles(&outdated_providers, &selected_providers, config);
+    update_lockfiles(&outdated_providers, &selected_providers);
 }
 
-fn update_lockfiles(providers: &Providers, selected_providers: &[String], config: &Config) {
+fn update_lockfiles(providers: &Providers, selected_providers: &[String]) {
     // Filter out the providers that were not selected
     let filtered_providers = providers
         .providers
@@ -42,7 +39,7 @@ fn update_lockfiles(providers: &Providers, selected_providers: &[String], config
 
     let grouped_dirs = grouped_dirs::GroupedDirs::new(&all_dirs);
 
-    let outcome = grouped_dirs.upgrade_all(config);
+    let outcome = grouped_dirs.upgrade_all();
     pretty_format::format_output(outcome);
 }
 

@@ -4,9 +4,7 @@ mod clipboard;
 mod cmd;
 mod cmd_runner;
 mod command;
-mod config;
 mod dir;
-mod envirnoment;
 mod git;
 mod graph;
 mod grouped_dirs;
@@ -26,18 +24,16 @@ const LOCKFILE: &str = ".terraform.lock.hcl";
 async fn main() -> ExitCode {
     log::init(true);
     let args = CliArgs::parse();
-    let config = config::parse_config().unwrap();
     match args.command {
-        args::Command::Apply => return command::apply::apply(&config),
-        args::Command::Plan(args) => command::plan::plan(&args, &config),
-        args::Command::Upgrade(args) => command::upgrade::upgrade(&args, &config),
-        args::Command::PlanPr(args) => command::plan_pr::plan_pr(&args, &config),
+        args::Command::Apply => return command::apply::apply(),
+        args::Command::Plan(args) => command::plan::plan(&args),
+        args::Command::Upgrade(args) => command::upgrade::upgrade(&args),
+        args::Command::PlanPr(args) => command::plan_pr::plan_pr(&args),
         args::Command::UpgradeProvider => {
-            command::upgrade_provider::upgrade_provider(&config).await;
+            command::upgrade_provider::upgrade_provider().await;
         }
-        args::Command::Config => command::config_cmd::create_default_config(),
-        args::Command::LegacyLogin => command::legacy_login::login_to_legacy_aws_account(&config),
-        args::Command::Cd => command::cd_cmd::cd(&config),
+        args::Command::LegacyLogin => command::legacy_login::login_to_legacy_aws_account(),
+        args::Command::Cd => command::cd_cmd::cd(),
         args::Command::Graph(args) => command::graph_cmd::print_graph(args).await,
     }
     ExitCode::SUCCESS

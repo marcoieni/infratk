@@ -22,11 +22,8 @@ pub enum Command {
     PlanPr(PlanPr),
     /// Select a provider and upgrade all lockfiles.
     UpgradeProvider,
-    /// Create default configuration and print its path.
-    /// If you are using 1Password, you can get an `ITEM_ID` by running
-    /// `op item list`.
-    Config,
-    /// Print shell exports for the AWS legacy account credentials.
+    /// Log into the AWS legacy account with SSO and print shell commands to use
+    /// its profile, like `cd` does for the account of the selected module.
     /// To login, use as: `eval "$(infratk legacy-login)"`.
     #[command(visible_alias = "ll")]
     LegacyLogin,

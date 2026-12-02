@@ -1,9 +1,6 @@
 use camino::Utf8PathBuf;
 
-use crate::{
-    dir::current_dir_is_simpleinfra, envirnoment::assert_aws_env_is_not_set, git,
-    graph::ModulesGraph,
-};
+use crate::{dir::current_dir_is_simpleinfra, git, graph::ModulesGraph};
 
 /// Switch to the repository root and return the Terraform/Terragrunt root
 /// modules affected by the current branch's changes, printing the changed
@@ -19,7 +16,6 @@ pub fn affected_modules(command_name: &str) -> Vec<Utf8PathBuf> {
         current_dir_is_simpleinfra(),
         "infratk {command_name} must be run from the simpleinfra repository"
     );
-    assert_aws_env_is_not_set();
 
     let changed_files = git::current_branch_changed_files(&repo);
     if changed_files.is_empty() {
