@@ -1,15 +1,15 @@
 use std::process::ExitCode;
 
-use crate::{command::current_branch, config::Config, grouped_dirs::GroupedDirs};
+use crate::{command::current_branch, grouped_dirs::GroupedDirs};
 
-pub fn apply(config: &Config) -> ExitCode {
+pub fn apply() -> ExitCode {
     let affected_modules = current_branch::affected_modules("apply");
     if affected_modules.is_empty() {
         return ExitCode::SUCCESS;
     }
     println!("\nTerraform/Terragrunt will show a plan and ask for confirmation for each module.");
 
-    let failed_directories = GroupedDirs::new(&affected_modules).apply_all(config);
+    let failed_directories = GroupedDirs::new(&affected_modules).apply_all();
     if failed_directories.is_empty() {
         return ExitCode::SUCCESS;
     }

@@ -1,12 +1,10 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::Context;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 const CONFIG_FILE: &str = "config.toml";
 
-#[derive(Debug, Serialize, Deserialize, Default)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Serialize)]
 pub struct Config {
     /// ITEM ID for 1Password aws legacy account
     pub op_legacy_item_id: Option<String>,
@@ -33,21 +31,4 @@ pub fn create_config_dir() -> PathBuf {
 
 pub fn config_file(config_dir: &Path) -> PathBuf {
     config_dir.join(CONFIG_FILE)
-}
-
-pub fn parse_config() -> anyhow::Result<Config> {
-    let infratk_dir = create_config_dir();
-    let config_file = config_file(&infratk_dir);
-    get_config(&config_file)
-        .with_context(|| format!("Failed to parse config file: {config_file:?}"))
-}
-
-fn get_config(config_file: &Path) -> anyhow::Result<Config> {
-    let config = if config_file.exists() {
-        let content = fs_err::read_to_string(config_file)?;
-        toml::from_str(&content)?
-    } else {
-        Config::default()
-    };
-    Ok(config)
 }

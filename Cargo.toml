@@ -17,7 +17,6 @@ inquire = "0.9.4"
 petgraph = "0.8.3"
 regex = "1.13.1"
 reqwest = { version = "0.13.4", features = ["json"] }
-secrecy = "0.10.3"
 tracing = "0.1.44"
 tracing-log = "0.2.0"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }

@@ -7,7 +7,6 @@ use std::{
 };
 
 use camino::Utf8PathBuf;
-use secrecy::{ExposeSecret, SecretString};
 
 #[derive(Debug)]
 pub struct CmdOutput {
@@ -32,7 +31,9 @@ impl CmdOutput {
 
 pub struct Cmd {
     name: String,
-    env_vars: BTreeMap<String, SecretString>,
+    /// Environment variables to set, or to remove if `None`, on top of the
+    /// ones inherited from infratk.
+    env_vars: BTreeMap<String, Option<String>>,
     args: Vec<String>,
     current_dir: Option<Utf8PathBuf>,
     hide_stdout: bool,
@@ -61,7 +62,7 @@ impl Cmd {
         }
     }
 
-    pub fn with_env_vars(&mut self, env_vars: BTreeMap<String, SecretString>) -> &mut Self {
+    pub fn with_env_vars(&mut self, env_vars: BTreeMap<String, Option<String>>) -> &mut Self {
         self.env_vars = env_vars;
         self
     }
@@ -179,6 +180,12 @@ impl Cmd {
         }
     }
 
+    /// The [`Command`] that running this spawns, for tests to inspect.
+    #[cfg(test)]
+    pub fn std_command(&self) -> Command {
+        self.command()
+    }
+
     fn command(&self) -> Command {
         let mut command = Command::new(&self.name);
         command.args(&self.args);
@@ -186,7 +193,10 @@ impl Cmd {
             command.current_dir(dir);
         }
         for (key, value) in &self.env_vars {
-            command.env(key, value.expose_secret());
+            match value {
+                Some(value) => command.env(key, value),
+                None => command.env_remove(key),
+            };
         }
         command
     }
