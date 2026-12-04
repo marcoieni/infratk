@@ -3,11 +3,15 @@ use std::fmt::Write as _;
 use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
 use inquire::Select;
 
-use crate::{aws, dir::current_dir_is_simpleinfra, graph};
+use crate::{
+    aws,
+    dir::{self, current_dir_is_simpleinfra},
+    graph,
+};
 
 pub fn cd() {
     assert!(current_dir_is_simpleinfra());
-    let modules = graph::get_all_modules();
+    let modules = graph::get_all_modules(&dir::current_dir());
     let module = select_module(modules);
     login_and_export_profile(module_account(&module));
     println!("cd {}", shell_quote(module.as_str()));
