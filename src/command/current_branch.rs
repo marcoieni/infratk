@@ -4,7 +4,8 @@ use crate::{dir::current_dir_is_simpleinfra, git, graph::ModulesGraph};
 
 /// Switch to the repository root and return the Terraform/Terragrunt root
 /// modules affected by the current branch's changes, printing the changed
-/// files and the affected modules.
+/// files, the affected modules and the changed files that don't affect any
+/// root module, so that the user notices changes infratk won't apply.
 ///
 /// Returns an empty list, after telling the user why, if there's nothing to do.
 pub fn affected_modules(command_name: &str) -> Vec<Utf8PathBuf> {
@@ -31,11 +32,21 @@ pub fn affected_modules(command_name: &str) -> Vec<Utf8PathBuf> {
     let graph = ModulesGraph::new(None);
     let affected_modules = graph.get_affected_modules_containing_lockfile(&changed_files);
     if affected_modules.is_empty() {
-        println!("No Terraform or Terragrunt root modules are affected.");
+        println!("\nNo Terraform or Terragrunt root modules are affected.");
     } else {
         println!("\nAffected root modules:");
         for module in &affected_modules {
             println!("  {module}");
+        }
+    }
+
+    let files_without_root_module = graph.get_files_without_root_module(&changed_files);
+    if !files_without_root_module.is_empty() {
+        println!(
+            "\nChanged files that don't affect any root module, so infratk won't {command_name} them:"
+        );
+        for file in files_without_root_module {
+            println!("  {file}");
         }
     }
     affected_modules
