@@ -94,7 +94,7 @@ impl Cmd {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .unwrap();
+            .unwrap_or_else(|error| panic!("failed to run {}: {error}", self.name));
         let stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
 
