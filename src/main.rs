@@ -12,6 +12,7 @@ mod log;
 mod pretty_format;
 mod provider;
 mod select;
+mod terragrunt;
 
 use std::process::ExitCode;
 
